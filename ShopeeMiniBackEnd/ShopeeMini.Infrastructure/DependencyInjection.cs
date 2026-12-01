@@ -1,3 +1,4 @@
+using Amazon.S3;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,7 +26,16 @@ public static class DependencyInjection
 
         services.AddSingleton<IJwtService, JwtService>();
         services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
-        services.AddSingleton<IInvoiceJsonWriter, InvoiceJsonWriter>();
+        // Có InvoiceStorage:Bucket (trên AWS) thì ghi hóa đơn lên S3, không có (chạy local) thì ghi ra ổ đĩa.
+        if (!string.IsNullOrWhiteSpace(configuration["InvoiceStorage:Bucket"]))
+        {
+            services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client());
+            services.AddSingleton<IInvoiceJsonWriter, S3InvoiceJsonWriter>();
+        }
+        else
+        {
+            services.AddSingleton<IInvoiceJsonWriter, InvoiceJsonWriter>();
+        }
 
         return services;
     }

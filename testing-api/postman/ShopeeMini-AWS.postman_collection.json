@@ -1,0 +1,448 @@
+{
+  "info": {
+    "name": "ShopeeMini - AWS",
+    "description": "Kiểm tra backend ShopeeMini sau khi deploy lên AWS (API Gateway + Lambda + RDS + S3).\n\nCách dùng:\n1. Import file này vào Postman.\n2. Mở collection > tab Variables, kiểm tra baseUrl. Muốn đổi mật khẩu admin thì điền newAdminPassword ở cột Current value.\n3. Chạy lần lượt từ trên xuống (hoặc bấm Run collection). Các request tự lưu token, id sản phẩm, SKU, đơn hàng vào biến cho request sau dùng.\n\nRequest đầu tiên có thể chậm 5-6 giây (cold start của Lambda).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://cz0bd1vanf.execute-api.ap-southeast-1.amazonaws.com/dev" },
+    { "key": "adminEmail", "value": "admin@shopeemini.local" },
+    { "key": "adminPassword", "value": "Admin@123", "description": "Đổi thành mật khẩu admin hiện tại nếu đã đổi" },
+    { "key": "newAdminPassword", "value": "", "description": "Điền ở cột Current value trước khi chạy request 'Đổi mật khẩu admin'" },
+    { "key": "adminToken", "value": "" },
+    { "key": "userToken", "value": "" },
+    { "key": "buyerEmail", "value": "" },
+    { "key": "categoryId", "value": "" },
+    { "key": "productId", "value": "" },
+    { "key": "skuId", "value": "" },
+    { "key": "idemKey", "value": "" },
+    { "key": "orderId", "value": "" },
+    { "key": "runId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Public (không cần đăng nhập)",
+      "auth": { "type": "noauth" },
+      "item": [
+        {
+          "name": "Danh mục",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json().data;",
+                  "pm.test('Có danh mục (seed)', () => pm.expect(data.length).to.be.above(0));",
+                  "pm.collectionVariables.set('categoryId', data[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/categories"
+          }
+        },
+        {
+          "name": "Sản phẩm public",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/products?page=1&pageSize=10"
+          }
+        },
+        {
+          "name": "Không có token → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Admin: tạo và mở bán sản phẩm",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Đăng nhập admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json().data;",
+                  "pm.test('Role = Admin', () => pm.expect(data.role).to.eql('Admin'));",
+                  "pm.collectionVariables.set('adminToken', data.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Hồ sơ admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Đúng email admin', () => pm.expect(pm.response.json().data.email).to.eql(pm.collectionVariables.get('adminEmail')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/me"
+          }
+        },
+        {
+          "name": "Tạo sản phẩm (đang ẩn)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('runId', Date.now());"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json().data;",
+                  "pm.test('Sản phẩm mới đang ẩn', () => pm.expect(data.isPublic).to.eql(false));",
+                  "pm.collectionVariables.set('productId', data.id);",
+                  "pm.collectionVariables.set('skuId', data.skus[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"categoryId\": {{categoryId}},\n  \"name\": \"Sản phẩm test AWS {{runId}}\",\n  \"description\": \"Tạo từ Postman để test deploy\",\n  \"skus\": [\n    { \"skuCode\": \"AWS-{{runId}}\", \"variantName\": \"Mặc định\", \"price\": 199000, \"stockQuantity\": 10 }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/admin/products"
+          }
+        },
+        {
+          "name": "Hiển thị sản phẩm",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{ \"isPublic\": true }" },
+            "url": "{{baseUrl}}/api/admin/products/{{productId}}/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Buyer: mua hàng",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Đăng ký buyer mới",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('buyerEmail', `buyer${Date.now()}@example.com`);"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json().data;",
+                  "pm.test('Role = User', () => pm.expect(data.role).to.eql('User'));",
+                  "pm.collectionVariables.set('userToken', data.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{buyerEmail}}\",\n  \"password\": \"Buyer@12345\",\n  \"fullName\": \"Buyer test AWS\",\n  \"phone\": \"0901234567\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Thêm vào giỏ (2 cái)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('201 Created', () => pm.response.to.have.status(201));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{ \"productSkuId\": {{skuId}}, \"quantity\": 2 }" },
+            "url": "{{baseUrl}}/api/cart/items"
+          }
+        },
+        {
+          "name": "Xem giỏ",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Giỏ có 1 dòng', () => pm.expect(pm.response.json().data.items.length).to.eql(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/cart"
+          }
+        },
+        {
+          "name": "Checkout thiếu Idempotency-Key → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('400 Bad Request', () => pm.response.to.have.status(400));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/orders/checkout"
+          }
+        },
+        {
+          "name": "Checkout",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json().data;",
+                  "pm.test('Đơn Paid', () => pm.expect(data.status).to.eql('Paid'));",
+                  "pm.test('Hóa đơn đã ghi lên S3', () => pm.expect(data.invoiceJsonPath).to.match(/^s3:\\/\\//));",
+                  "pm.collectionVariables.set('orderId', data.id);",
+                  "console.log('Hóa đơn:', data.invoiceJsonPath);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Idempotency-Key", "value": "{{idemKey}}" }],
+            "url": "{{baseUrl}}/api/orders/checkout"
+          }
+        },
+        {
+          "name": "Checkout lại cùng key (replay)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201, trả lại response cũ', () => pm.response.to.have.status(201));",
+                  "pm.test('Cùng một đơn, không tạo đơn mới', () => pm.expect(String(pm.response.json().data.id)).to.eql(String(pm.collectionVariables.get('orderId'))));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Idempotency-Key", "value": "{{idemKey}}" }],
+            "url": "{{baseUrl}}/api/orders/checkout"
+          }
+        },
+        {
+          "name": "Đơn hàng của tôi",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/orders?page=1&pageSize=10"
+          }
+        },
+        {
+          "name": "Chi tiết đơn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/orders/{{orderId}}"
+          }
+        },
+        {
+          "name": "Thông báo của tôi",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/notifications?page=1&pageSize=10"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Admin: xem đơn và đổi mật khẩu",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Đơn hàng của shop",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/orders?page=1&pageSize=10"
+          }
+        },
+        {
+          "name": "Đổi mật khẩu admin",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('newAdminPassword')) {",
+                  "  throw new Error('Chưa điền newAdminPassword: mở collection > Variables, điền ở cột Current value rồi chạy lại.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set('adminPassword', pm.collectionVariables.get('newAdminPassword'));",
+                  "  pm.collectionVariables.set('newAdminPassword', '');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"{{adminPassword}}\",\n  \"newPassword\": \"{{newAdminPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/users/me/password"
+          }
+        }
+      ]
+    }
+  ]
+}

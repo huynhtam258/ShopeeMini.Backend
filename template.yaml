@@ -1,0 +1,223 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  ShopeeMini backend - ASP.NET Core 8 tren Lambda, API Gateway (REST), RDS PostgreSQL, S3 luu hoa don.
+  Huong dan deploy: docs/AWS_DEPLOY_BACKEND.md
+
+Parameters:
+  # ---------- Mang (dung default VPC) ----------
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: ID cua default VPC (vpc-xxxx)
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: It nhat 2 subnet o 2 AZ khac nhau trong VPC tren (cach nhau bang dau phay)
+  RouteTableIds:
+    Type: CommaDelimitedList
+    Description: Route table cua cac subnet tren (default VPC chi co 1 main route table)
+  CreateS3Endpoint:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+    Description: Dat false neu VPC da co S3 Gateway Endpoint tu truoc
+
+  # ---------- Database ----------
+  DbUsername:
+    Type: String
+    Default: shopeeadmin
+    AllowedPattern: "^[a-zA-Z][a-zA-Z0-9_]{2,15}$"
+    ConstraintDescription: Bat dau bang chu cai, 3-16 ky tu (chu, so, _). Khong dung 'postgres' hay 'admin'.
+  DbPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 12
+    MaxLength: 41
+    AllowedPattern: "^[a-zA-Z0-9]+$"
+    ConstraintDescription: 12-41 ky tu, chi gom chu va so (tranh ky tu lam hong connection string).
+  DbEngineVersion:
+    Type: String
+    Default: "17"
+  DbPubliclyAccessible:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: Chi bat "true" tam thoi khi can chay migration tu may local, xong thi tat lai.
+  AdminIpCidr:
+    Type: String
+    Default: "none"
+    Description: IP may ban dang x.x.x.x/32, cho phep ket noi 5432 khi DbPubliclyAccessible=true. "none" de dong.
+
+  # ---------- App ----------
+  JwtSigningKey:
+    Type: String
+    NoEcho: true
+    MinLength: 44
+    Description: Chuoi base64 >= 32 byte, KHAC voi key trong appsettings.json
+  CorsAllowedOrigin:
+    Type: String
+    Default: http://localhost:3000
+    Description: Origin cua frontend duoc goi API (sau nay doi thanh domain CloudFront)
+
+Conditions:
+  ShouldCreateS3Endpoint: !Equals [!Ref CreateS3Endpoint, "true"]
+  HasAdminIp: !Not [!Equals [!Ref AdminIpCidr, "none"]]
+
+Globals:
+  Api:
+    OpenApiVersion: 3.0.1 # tranh SAM tao them stage thua ten "Stage"
+
+Resources:
+  # =====================================================================
+  # Mang
+  # =====================================================================
+  LambdaSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ShopeeMini Lambda (khong inbound, outbound tat ca)
+      VpcId: !Ref VpcId
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ShopeeMini RDS - chi nhan 5432 tu Lambda
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref LambdaSecurityGroup
+
+  DbAdminIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasAdminIp
+    Properties:
+      GroupId: !Ref DbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      CidrIp: !Ref AdminIpCidr
+      Description: Tam thoi - chay migration tu may local
+
+  # Lambda nam trong VPC khong co internet; endpoint nay cho Lambda goi S3 ma khong can NAT Gateway (mien phi).
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: ShouldCreateS3Endpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      VpcEndpointType: Gateway
+      RouteTableIds: !Ref RouteTableIds
+
+  # =====================================================================
+  # Database
+  # =====================================================================
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: ShopeeMini DB subnets
+      SubnetIds: !Ref SubnetIds
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot # xoa stack thi van giu lai snapshot DB
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: !Ref DbEngineVersion
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      MultiAZ: false
+      DBName: shopee_mini
+      MasterUsername: !Ref DbUsername
+      MasterUserPassword: !Ref DbPassword
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups: [!Ref DbSecurityGroup]
+      PubliclyAccessible: !Ref DbPubliclyAccessible
+      BackupRetentionPeriod: 1
+      AutoMinorVersionUpgrade: true
+
+  # =====================================================================
+  # S3 luu hoa don
+  # =====================================================================
+  InvoiceBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # =====================================================================
+  # API Gateway + Lambda
+  # =====================================================================
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: dev
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: 50 # gioi han chung cho ca API (request/giay)
+          ThrottlingBurstLimit: 100
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-api
+      RetentionInDays: 14
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-api
+      CodeUri: ShopeeMiniBackEnd/ShopeeMini.API/
+      Handler: ShopeeMini.API # ten assembly, dung voi AddAWSLambdaHosting
+      Runtime: dotnet8
+      Architectures: [arm64]
+      MemorySize: 1024
+      Timeout: 30 # API Gateway REST cat o 29 giay
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+      VpcConfig:
+        SubnetIds: !Ref SubnetIds
+        SecurityGroupIds: [!Ref LambdaSecurityGroup]
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          ConnectionStrings__Default: !Sub "Host=${Database.Endpoint.Address};Port=${Database.Endpoint.Port};Database=shopee_mini;Username=${DbUsername};Password=${DbPassword};SSL Mode=Require;Maximum Pool Size=5;Timeout=15"
+          Jwt__SigningKey: !Ref JwtSigningKey
+          Cors__AllowedOrigins__0: !Ref CorsAllowedOrigin
+          InvoiceStorage__Bucket: !Ref InvoiceBucket
+          Database__MigrateOnStartup: "false"
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref InvoiceBucket
+      Events:
+        Proxy:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiBaseUrl:
+    Description: Dung lam NEXT_PUBLIC_API_BASE_URL khi test FE local (frontend tu them /api)
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com/dev
+  ApiDomain:
+    Description: Dung lam origin domain cho CloudFront sau nay (origin path /dev)
+    Value: !Sub ${Api}.execute-api.${AWS::Region}.amazonaws.com
+  DbEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
+  InvoiceBucketName:
+    Value: !Ref InvoiceBucket
+  FunctionName:
+    Value: !Ref ApiFunction

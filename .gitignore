@@ -109,3 +109,7 @@ Logs/
 
 # ---------- TESTING API ----------
 node_modules
+# ---------- AWS SAM ----------
+.aws-sam/
+samconfig.toml
+.deploy-secrets.json
