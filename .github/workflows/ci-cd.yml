@@ -1,0 +1,162 @@
+# CI/CD backend ShopeeMini. Chi tiet: docs/CICD.md
+#
+# - Pull request vao main : build + kiem tra migration (khong deploy)
+# - Push vao main / chay tay: build -> dong goi -> migrate DB (qua Lambda shopeemini-migrator)
+#                             -> cap nhat Lambda shopeemini-api -> smoke test
+#
+# Xac thuc AWS bang OIDC (khong luu access key tren GitHub). Can 1 repository variable:
+#   AWS_DEPLOY_ROLE_ARN = arn:aws:iam::<account>:role/shopeemini-github-deploy   (tao bang ci/setup-cicd.ps1)
+
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "testing-api/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: "8.0.x"
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  API_PROJECT: ShopeeMiniBackEnd/ShopeeMini.API/ShopeeMini.API.csproj
+  INFRA_PROJECT: ShopeeMiniBackEnd/ShopeeMini.Infrastructure/ShopeeMini.Infrastructure.csproj
+  AWS_REGION: ap-southeast-1
+  API_FUNCTION: shopeemini-api
+  MIGRATOR_FUNCTION: shopeemini-migrator
+  API_BASE_URL: https://cz0bd1vanf.execute-api.ap-southeast-1.amazonaws.com/dev
+
+jobs:
+  build:
+    name: Build & kiem tra
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # API.csproj tham chieu ca 3 project con lai, nen build no la build toan bo solution
+      # (khong dung ShopeeMini.slnx vi .slnx can SDK 9.0.200+).
+      - name: Build (Release)
+        run: dotnet build "$API_PROJECT" -c Release
+
+      # Fail neu sua entity/configuration ma quen "dotnet ef migrations add".
+      - name: Kiem tra migration con thieu
+        run: |
+          dotnet tool install --global dotnet-ef --version "8.*"
+          dotnet ef migrations has-pending-model-changes \
+            --project "$INFRA_PROJECT" --startup-project "$API_PROJECT" \
+            --configuration Release --no-build
+
+  deploy:
+    name: Deploy len AWS Lambda
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Khong cho 2 lan deploy chay chong nhau; lan sau doi lan truoc xong.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write # bat buoc de lay OIDC token cho AWS
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Dong goi Lambda (linux-arm64)
+        run: |
+          dotnet tool install --global Amazon.Lambda.Tools
+          dotnet lambda package --project-location ShopeeMiniBackEnd/ShopeeMini.API \
+            --configuration Release --framework net8.0 --function-architecture arm64 \
+            --output-package "$RUNNER_TEMP/shopeemini-api.zip"
+          ls -lh "$RUNNER_TEMP/shopeemini-api.zip"
+
+      - name: Dang nhap AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Migrator dung chung goi code voi API nhung co Database__MigrateOnStartup=true.
+      # Cap nhat code -> lan invoke dau tien la cold start -> Program.cs chay migration + seed.
+      # Migrate TRUOC khi doi code API, de code moi khong chay tren schema cu.
+      - name: Migrate database
+        run: |
+          set -euo pipefail
+          aws lambda update-function-code --function-name "$MIGRATOR_FUNCTION" \
+            --zip-file "fileb://$RUNNER_TEMP/shopeemini-api.zip" --query CodeSha256 --output text
+          aws lambda wait function-updated-v2 --function-name "$MIGRATOR_FUNCTION"
+
+          aws lambda invoke --function-name "$MIGRATOR_FUNCTION" \
+            --cli-binary-format raw-in-base64-out --payload file://ci/migrate-event.json \
+            --log-type Tail --cli-read-timeout 330 \
+            "$RUNNER_TEMP/migrate-out.json" > "$RUNNER_TEMP/migrate-meta.json"
+
+          jq -r '.LogResult // empty' "$RUNNER_TEMP/migrate-meta.json" | base64 -d || true
+          echo
+          if jq -e 'has("FunctionError")' "$RUNNER_TEMP/migrate-meta.json" > /dev/null; then
+            echo "::error::Migrator loi: $(cat "$RUNNER_TEMP/migrate-out.json")"
+            exit 1
+          fi
+          status=$(jq -r '.statusCode // empty' "$RUNNER_TEMP/migrate-out.json")
+          if [ "$status" != "200" ]; then
+            echo "::error::Migrator tra ve statusCode=$status: $(cat "$RUNNER_TEMP/migrate-out.json")"
+            exit 1
+          fi
+          echo "Migration OK"
+
+      - name: Cap nhat Lambda API
+        run: |
+          set -euo pipefail
+          aws lambda update-function-code --function-name "$API_FUNCTION" \
+            --zip-file "fileb://$RUNNER_TEMP/shopeemini-api.zip" --query CodeSha256 --output text
+          aws lambda wait function-updated-v2 --function-name "$API_FUNCTION"
+
+      - name: Smoke test
+        run: |
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$API_BASE_URL/api/categories" || true)
+            echo "Lan $i: HTTP $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "::error::$API_BASE_URL/api/categories khong tra 200 sau deploy"
+          exit 1
+
+      - name: Tom tat
+        if: success()
+        run: |
+          {
+            echo "### Deploy thanh cong"
+            echo "- Commit: \`${GITHUB_SHA::7}\`"
+            echo "- API: $API_BASE_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

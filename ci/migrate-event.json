@@ -1,0 +1,17 @@
+{
+  "resource": "/{proxy+}",
+  "path": "/api/categories",
+  "httpMethod": "GET",
+  "headers": { "Accept": "application/json" },
+  "multiValueHeaders": { "Accept": ["application/json"] },
+  "pathParameters": { "proxy": "api/categories" },
+  "requestContext": {
+    "resourcePath": "/{proxy+}",
+    "httpMethod": "GET",
+    "path": "/dev/api/categories",
+    "stage": "dev",
+    "requestId": "ci-migrate",
+    "identity": { "sourceIp": "127.0.0.1" }
+  },
+  "isBase64Encoded": false
+}

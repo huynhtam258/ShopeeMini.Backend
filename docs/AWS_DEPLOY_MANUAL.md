@@ -318,6 +318,8 @@ Lần sau có migration mới: làm ngược lại (bật Public access + thêm 
 
 ## Bước 11. Deploy lại khi sửa code
 
+> Đã có CI/CD: push vào `main` là GitHub Actions tự đóng gói, migrate DB và cập nhật Lambda. Xem [CICD.md](CICD.md). Các bước tay dưới đây chỉ dùng khi cần deploy không qua GitHub.
+
 1. Đóng gói lại (Bước 7a).
 2. Lambda `shopeemini-api` → **Code → Upload from → .zip file** → chọn file mới.
    Hoặc bằng CLI:

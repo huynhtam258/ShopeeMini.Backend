@@ -66,6 +66,7 @@ All timestamps are UTC (`DateTime.UtcNow`).
 
 `docs/` holds detailed Vietnamese documentation. Update the relevant file when you change behaviour:
 - `architecture.md`, `api-specification.md` (every endpoint, validation rules and error messages), `database-schema.md`
+- `CICD.md`: GitHub Actions (`.github/workflows/ci-cd.yml`) deploys to the hand-built Lambda `shopeemini-api` via OIDC; migrations run through a second Lambda `shopeemini-migrator` (same package, `Database__MigrateOnStartup=true`) because RDS is private. One-time AWS setup: `ci/setup-cicd.ps1`
 - `IDEMPOTENCY.md`, `LOG_LEVELS.md` (Serilog levels are hard-coded in `Program.cs`; the `appsettings` log levels have no effect), `MIGRATIONS.md`, `ACCOUNTS.md` (test accounts), `ENVIRONMENTS.md` (build/run per environment, adding a new one like Staging)
 
 The README still lists Swagger on port 5080; the actual ports are the ones in `launchSettings.json` (5019/7031).
