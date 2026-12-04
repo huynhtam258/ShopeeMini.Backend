@@ -63,6 +63,21 @@ else {
 # ---------------------------------------------------------------------------
 # 2. IAM role cho GitHub Actions
 # ---------------------------------------------------------------------------
+# Claim "sub" GitHub gui co 2 dang:
+#   - mac dinh cu       : repo:owner/repo:ref:refs/heads/main
+#   - immutable subject : repo:owner@<ownerId>/repo@<repoId>:ref:refs/heads/main
+# Hoi GitHub (can gh CLI da dang nhap) de lay dung tien to; khong co gh thi dung dang cu.
+$subPrefix = "repo:$GitHubRepo"
+if (Get-Command gh -ErrorAction SilentlyContinue) {
+    $fromGitHub = gh api "repos/$GitHubRepo/actions/oidc/customization/sub" --jq ".sub_claim_prefix // empty" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $fromGitHub) { $subPrefix = $fromGitHub.Trim() }
+}
+else {
+    Write-Host "  (Khong co gh CLI: dung dang sub mac dinh. Neu repo bat immutable subject, xem docs/CICD.md)" -ForegroundColor Yellow
+}
+$subject = "${subPrefix}:ref:refs/heads/$Branch"
+Write-Host "  sub = $subject"
+
 $trustPolicy = @{
     Version   = "2012-10-17"
     Statement = @(@{
@@ -72,7 +87,7 @@ $trustPolicy = @{
             Condition = @{
                 StringEquals = @{
                     "${oidcHost}:aud" = "sts.amazonaws.com"
-                    "${oidcHost}:sub" = "repo:${GitHubRepo}:ref:refs/heads/$Branch"
+                    "${oidcHost}:sub" = $subject
                 }
             }
         })

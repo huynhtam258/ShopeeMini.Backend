@@ -86,12 +86,16 @@ Console → **IAM → Roles → Create role**:
    }
    ```
    Policy name: `shopeemini-lambda-deploy` → **Create policy**.
-5. Tab **Trust relationships** → xem lại. Phải có đúng 2 điều kiện:
+5. Tab **Trust relationships** → **Edit trust policy**, sửa `Condition` thành:
    ```json
-   "StringEquals": { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com" },
-   "StringLike":   { "token.actions.githubusercontent.com:sub": "repo:huynhtam258/ShopeeMini.Backend:ref:refs/heads/main" }
+   "StringEquals": {
+     "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+     "token.actions.githubusercontent.com:sub": "repo:huynhtam258@39258380/ShopeeMini.Backend@1408238214:ref:refs/heads/main"
+   }
    ```
    Điều kiện `sub` quan trọng nhất: thiếu nó thì **bất kỳ repo nào trên GitHub** cũng assume được role của bạn.
+
+   > ⚠️ Wizard của Console sinh `sub` dạng cũ `repo:huynhtam258/ShopeeMini.Backend:...`. Repo này lại bật **immutable subject**, nên GitHub gửi `sub` kèm ID số của chủ repo và của repo (`owner@<id>/repo@<id>`). Nếu giữ dạng cũ, bước đăng nhập AWS sẽ báo `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Muốn xem repo đang dùng dạng nào: `gh api repos/huynhtam258/ShopeeMini.Backend/actions/oidc/customization/sub` (đọc trường `sub_claim_prefix`). Dạng có ID an toàn hơn: dù repo bị xóa rồi người khác tạo lại repo trùng tên, repo mới cũng không mượn được role.
 6. Copy **ARN** của role (dạng `arn:aws:iam::<ACCOUNT_ID>:role/shopeemini-github-deploy`) để dùng ở bước D.
 
 > Hai lớp quyền: *trust policy* trả lời câu hỏi "**ai** được đeo role này" (chỉ workflow trên nhánh main của repo bạn), còn *permission policy* trả lời "đeo vào rồi **làm được gì**" (chỉ thay code và gọi 2 function, không xóa được gì, không đụng tới RDS hay S3).
@@ -184,7 +188,7 @@ Push lên `main`, hoặc vào tab **Actions → CI/CD → Run workflow**. Xem k�
 
 | Hiện tượng | Nguyên nhân / cách xử lý |
 |---|---|
-| `Could not assume role with OIDC` / `Not authorized to perform sts:AssumeRoleWithWebIdentity` | Chưa đặt variable `AWS_DEPLOY_ROLE_ARN`, sai ARN, hoặc workflow chạy từ nhánh khác `main` |
+| `Could not assume role with OIDC: Not authorized to perform sts:AssumeRoleWithWebIdentity` | `sub` trong trust policy không khớp với `sub` GitHub gửi. Hay gặp nhất: repo bật immutable subject (`owner@<id>/repo@<id>`) mà trust policy dùng dạng cũ (xem bước B.5). Ngoài ra: workflow chạy từ nhánh khác `main`, hoặc sai ARN trong `AWS_DEPLOY_ROLE_ARN` |
 | `AccessDeniedException ... lambda:UpdateFunctionCode` | Tên function trong workflow khác tên trong policy của role. Chạy lại `setup-cicd.ps1` với đúng tên |
 | `ResourceNotFoundException: shopeemini-migrator` | Chưa chạy `setup-cicd.ps1` |
 | Bước Migrate database báo `FunctionError` hoặc timeout | Đọc log in ngay dưới bước đó. Hay gặp: migration lỗi SQL, hoặc migrator thiếu biến môi trường (chạy lại setup) |
