@@ -124,7 +124,7 @@
 <div class="layout">
 <nav class="toc" aria-label="Mục lục">
   <div class="title">Mục lục</div>
-  <div class="progress"><span id="progText">0/12 bước</span><div class="bar"><i id="progBar"></i></div></div>
+  <div class="progress"><span id="progText">0/13 bước</span><div class="bar"><i id="progBar"></i></div></div>
   <a href="#overview">Kiến trúc tổng thể</a>
   <a href="#services">Các dịch vụ</a>
   <a href="#flow">Luồng request</a>
@@ -142,6 +142,7 @@
   <a href="#s9" data-step="9"><span class="dot"></span>9. Kiểm tra</a>
   <a href="#s10" data-step="10"><span class="dot"></span>10. Đóng DB</a>
   <a href="#s11" data-step="11"><span class="dot"></span>11. Vận hành</a>
+  <a href="#s12" data-step="12"><span class="dot"></span>12. CI/CD GitHub Actions</a>
   <hr>
   <a href="#cost">Chi phí</a>
   <a href="#errors">Lỗi thường gặp</a>
@@ -156,6 +157,10 @@
     Hướng dẫn dựng backend ASP.NET Core 8 + PostgreSQL lên AWS <strong>bằng tay trên AWS Console</strong>, từ tài khoản trống tới API chạy
     thật. Mỗi bước ghi rõ <em>làm gì</em>, <em>vì sao</em>, <em>chỗ hay sai</em> và <em>cách kiểm tra</em>. Region dùng xuyên suốt:
     <code>ap-southeast-1</code> (Singapore). Giai đoạn này đăng nhập bằng JWT của chính app; Cognito, CloudFront và frontend làm sau.
+  </p>
+  <p class="lead">
+    Bước 0–11 dựng hạ tầng và deploy lần đầu bằng tay. <a href="#s12">Bước 12</a> nối GitHub với AWS: từ đó mỗi lần push vào
+    <code>main</code>, GitHub Actions tự build, migrate database và cập nhật Lambda, không còn phải đóng gói hay mở DB bằng tay.
   </p>
 
   <!-- ================================================================ -->
@@ -331,6 +336,15 @@
         <li><strong>CloudWatch</strong>: log Serilog của app, nhóm <code>/aws/lambda/shopeemini-api</code>.</li>
       </ul>
     </div>
+    <div class="card svc edge">
+      <span class="tag">CI/CD · bước 12</span>
+      <h3>GitHub Actions · OIDC · Lambda migrator</h3>
+      <ul>
+        <li><strong>OIDC</strong>: GitHub đổi token có chữ ký lấy credential AWS tạm 1 giờ; không lưu access key trên GitHub.</li>
+        <li><strong>shopeemini-github-deploy</strong>: role chỉ được cập nhật code và invoke 2 Lambda.</li>
+        <li><strong>shopeemini-migrator</strong>: Lambda trong VPC chạy migration thay cho máy dev, vì RDS là private.</li>
+      </ul>
+    </div>
   </div>
 
   <!-- ================================================================ -->
@@ -361,6 +375,10 @@
         <tr><td>6</td><td>IAM role / inline policy</td><td><code>shopeemini-lambda-role</code> / <code>shopeemini-invoice-write</code></td></tr>
         <tr><td>7</td><td>Lambda function</td><td><code>shopeemini-api</code></td></tr>
         <tr><td>8</td><td>API Gateway / stage</td><td><code>shopeemini-api</code> / <code>dev</code></td></tr>
+        <tr><td>12a</td><td>IAM Identity provider (OIDC)</td><td><code>token.actions.githubusercontent.com</code></td></tr>
+        <tr><td>12b</td><td>IAM role cho GitHub / inline policy</td><td><code>shopeemini-github-deploy</code> / <code>shopeemini-lambda-deploy</code></td></tr>
+        <tr><td>12c</td><td>Lambda chạy migration</td><td><code>shopeemini-migrator</code></td></tr>
+        <tr><td>12d</td><td>GitHub repository variable</td><td><code>AWS_DEPLOY_ROLE_ARN</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -494,6 +512,7 @@ Remove-Item Env:ConnectionStrings__Default, Env:ASPNETCORE_ENVIRONMENT</code></p
         <li><code>file is being used</code>: API đang chạy local khóa file build, tắt nó đi.</li>
       </ul>
     </div>
+    <div class="note"><b>Chỉ cần làm tay một lần</b> Sau khi có CI/CD (bước 12), các migration mới do Lambda <code>shopeemini-migrator</code> trong VPC chạy tự động mỗi lần deploy. Không phải mở DB ra public nữa.</div>
     <div class="verify"><b>Kiểm tra:</b> dòng cuối <code>Migration + seed xong, thoát (--migrate-only).</code></div>
   </section>
 
@@ -710,12 +729,287 @@ Invoke-RestMethod "$api/api/users/me" -Headers @{ Authorization = "Bearer $token
     <div class="step-head"><span class="num">11</span><h2>Vận hành hằng ngày</h2><label><input type="checkbox"> Đã xong</label></div>
     <div class="table-wrap"><table>
       <tr><th>Việc</th><th>Cách làm</th></tr>
-      <tr><td>Deploy lại sau khi sửa code</td><td>Đóng gói như 7a, rồi <code>aws lambda update-function-code --function-name shopeemini-api --zip-file fileb://publish/shopeemini-api.zip</code> (hoặc Upload .zip trên Console). API Gateway không cần đụng tới.</td></tr>
-      <tr><td>Có migration mới</td><td>Mở DB tạm (Public access Yes + rule My IP) → bước 3 → đóng lại (bước 10).</td></tr>
+      <tr><td>Deploy lại sau khi sửa code</td><td><strong>Push vào <code>main</code></strong>, pipeline ở bước 12 tự làm. Deploy tay (không qua GitHub): đóng gói như 7a, rồi <code>aws lambda update-function-code --function-name shopeemini-api --zip-file fileb://publish/shopeemini-api.zip</code>. API Gateway không cần đụng tới.</td></tr>
+      <tr><td>Có migration mới</td><td>Commit migration kèm code rồi push; pipeline migrate qua <code>shopeemini-migrator</code>. Migrate tay (không qua GitHub): mở DB tạm (Public access Yes + rule My IP) → bước 3 → đóng lại (bước 10).</td></tr>
+      <tr><td>Quay lại bản trước</td><td>GitHub → Actions → mở lần chạy xanh trước đó → <b>Re-run all jobs</b>. Migration không tự rollback.</td></tr>
       <tr><td>Xem log</td><td>CloudWatch → Log groups → <code>/aws/lambda/shopeemini-api</code>. Đặt <em>retention</em> 2 weeks.</td></tr>
       <tr><td>Đổi origin CORS</td><td>Sửa biến <code>Cors__AllowedOrigins__0</code> (thêm <code>__1</code>, <code>__2</code> nếu nhiều origin).</td></tr>
       <tr><td>Tạm nghỉ</td><td>RDS → Actions → <em>Stop temporarily</em> (tự bật lại sau 7 ngày).</td></tr>
     </table></div>
+  </section>
+
+  <!-- ================================================================ STEP 12 -->
+  <section class="step edge" id="s12" data-step="12">
+    <div class="step-head"><span class="num">12</span><h2>CI/CD: tự deploy bằng GitHub Actions</h2><label><input type="checkbox"> Đã xong</label></div>
+    <p>Sau bước này, mỗi lần <code>git push</code> vào <code>main</code>, GitHub Actions tự build, chạy migration và cập nhật Lambda. Bạn không còn phải đóng gói zip, upload hay mở DB bằng tay. Pipeline nằm ở <code>.github/workflows/ci-cd.yml</code>; bản văn bản của bước này: <code>docs/CICD.md</code>.</p>
+
+    <div class="card diagram" style="padding:12px">
+      <svg viewBox="0 0 1000 380" role="img" aria-label="Sơ đồ pipeline CI/CD từ GitHub Actions tới AWS Lambda">
+        <rect class="zone" x="418" y="14" width="568" height="356" rx="14"/>
+        <text class="zone-t" x="432" y="34">AWS · ap-southeast-1</text>
+        <rect class="zone vpc" x="660" y="54" width="316" height="300" rx="12"/>
+        <text class="zone-t vpc" x="674" y="74">default VPC</text>
+
+        <g class="n"><rect x="20" y="150" width="130" height="70" rx="10" style="fill:var(--c-ext-bg);stroke:var(--c-ext)"/>
+          <text class="t" x="85" y="180" text-anchor="middle">Bạn</text>
+          <text class="s" x="85" y="200" text-anchor="middle">git push main</text></g>
+
+        <g class="n" style="--k:var(--c-edge)"><rect x="190" y="115" width="200" height="140" rx="10" style="fill:var(--c-edge-bg);stroke:var(--c-edge)"/>
+          <text class="b" x="202" y="132">12d · 12e</text>
+          <text class="t" x="290" y="158" text-anchor="middle">GitHub Actions</text>
+          <text class="s" x="290" y="178" text-anchor="middle">job build → job deploy</text>
+          <text class="s" x="290" y="198" text-anchor="middle">role lấy từ biến</text>
+          <text class="s" x="290" y="214" text-anchor="middle">AWS_DEPLOY_ROLE_ARN</text></g>
+
+        <g class="n" style="--k:var(--c-api)"><rect x="450" y="44" width="190" height="82" rx="10" style="fill:var(--c-ext-bg);stroke:var(--c-ext)"/>
+          <text class="b" x="462" y="61" style="fill:var(--c-ext)">12a · 12b</text>
+          <text class="t" x="545" y="82" text-anchor="middle">IAM · STS</text>
+          <text class="s" x="545" y="100" text-anchor="middle">OIDC provider</text>
+          <text class="s" x="545" y="116" text-anchor="middle">shopeemini-github-deploy</text></g>
+
+        <g class="n" style="--k:var(--c-api)"><rect x="450" y="300" width="170" height="56" rx="10" style="fill:var(--c-api-bg);stroke:var(--c-api)"/>
+          <text class="t" x="535" y="323" text-anchor="middle">API Gateway</text>
+          <text class="s" x="535" y="342" text-anchor="middle">stage dev</text></g>
+
+        <g class="n" style="--k:var(--c-compute)"><rect x="680" y="90" width="160" height="86" rx="10" style="fill:var(--c-compute-bg);stroke:var(--c-compute)"/>
+          <text class="b" x="692" y="107">12c</text>
+          <text class="t" x="760" y="128" text-anchor="middle">Lambda migrator</text>
+          <text class="s" x="760" y="146" text-anchor="middle">shopeemini-migrator</text>
+          <text class="s" x="760" y="163" text-anchor="middle">MigrateOnStartup=true</text></g>
+
+        <g class="n" style="--k:var(--c-compute)"><rect x="680" y="240" width="160" height="86" rx="10" style="fill:var(--c-compute-bg);stroke:var(--c-compute)"/>
+          <text class="b" x="692" y="257">BƯỚC 7</text>
+          <text class="t" x="760" y="278" text-anchor="middle">Lambda API</text>
+          <text class="s" x="760" y="296" text-anchor="middle">shopeemini-api</text>
+          <text class="s" x="760" y="313" text-anchor="middle">MigrateOnStartup=false</text></g>
+
+        <g class="n" style="--k:var(--c-store)"><rect x="860" y="165" width="108" height="86" rx="10" style="fill:var(--c-store-bg);stroke:var(--c-store)"/>
+          <text class="t" x="914" y="196" text-anchor="middle">RDS</text>
+          <text class="s" x="914" y="214" text-anchor="middle">shopeemini-db</text>
+          <text class="s" x="914" y="231" text-anchor="middle">private</text></g>
+
+        <path class="ln" d="M150 185 H188" marker-end="url(#ar)"/>
+
+        <path class="ln" d="M390 135 H420 V82 H448" marker-start="url(#ar)" marker-end="url(#ar)"/>
+        <text class="lb" x="290" y="105" text-anchor="middle">① token OIDC ⇄ credential 1 giờ</text>
+
+        <path class="ln" d="M390 165 H600 V133 H678" marker-end="url(#ar)"/>
+        <text class="lb" x="500" y="157" text-anchor="middle">② update code + invoke (migrate)</text>
+
+        <path class="ln" d="M390 215 H600 V283 H678" marker-end="url(#ar)"/>
+        <text class="lb" x="500" y="207" text-anchor="middle">③ update code</text>
+
+        <path class="ln" d="M290 255 V328 H448" marker-end="url(#ar)"/>
+        <text class="lb" x="370" y="320" text-anchor="middle">④ smoke test</text>
+
+        <path class="ln" d="M620 318 H678" marker-end="url(#ar)"/>
+
+        <path class="ln" d="M840 133 H914 V163" marker-end="url(#ar)"/>
+        <text class="lb" x="852" y="125">:5432</text>
+        <path class="ln" d="M840 283 H914 V253" marker-end="url(#ar)"/>
+        <text class="lb" x="852" y="300">:5432</text>
+      </svg>
+      <div class="legend">
+        <span>① → ④: thứ tự các bước trong job deploy</span>
+        <span>Migrate (②) chạy <strong>trước</strong> khi thay code API (③)</span>
+      </div>
+    </div>
+
+    <div class="why"><b>Hai ý tưởng chính</b>
+      <ul>
+        <li><b>OIDC thay cho access key.</b> Mỗi lần chạy, GitHub cấp cho workflow một token có chữ ký, ghi rõ "repo nào, nhánh nào". AWS kiểm tra token rồi cấp credential tạm <b>1 giờ</b>. Trên GitHub không có bí mật nào để lộ.</li>
+        <li><b>Lambda migrator thay cho máy dev.</b> RDS là private nên máy của GitHub không kết nối được. Một Lambda thứ hai nằm cùng VPC, dùng cùng code nhưng bật <code>Database__MigrateOnStartup=true</code>: mỗi lần nhận code mới, lần gọi đầu tiên sẽ chạy migration. Migration lỗi thì pipeline dừng, API vẫn chạy code cũ.</li>
+      </ul>
+    </div>
+
+    <h3>12a. Identity provider: cho AWS tin token của GitHub</h3>
+    <p class="path">Console → <b>IAM</b> → <b>Identity providers</b> → <b>Add provider</b></p>
+    <table>
+      <tr><th>Ô</th><th>Giá trị</th></tr>
+      <tr><td>Provider type</td><td><strong>OpenID Connect</strong></td></tr>
+      <tr><td>Provider URL</td><td><code>https://token.actions.githubusercontent.com</code> (không có <code>/</code> ở cuối)</td></tr>
+      <tr><td>Audience</td><td><code>sts.amazonaws.com</code></td></tr>
+    </table>
+    <p>Bước này chưa cấp quyền gì, chỉ để AWS nhận ra token do GitHub ký. IAM là dịch vụ toàn cầu, góc phải hiện <em>Global</em> là đúng.</p>
+    <div class="verify"><b>Kiểm tra:</b> danh sách có <code>token.actions.githubusercontent.com</code>, mục Audiences có <code>sts.amazonaws.com</code>.</div>
+
+    <h3>12b. Role <code>shopeemini-github-deploy</code></h3>
+    <div class="why"><b>Hai lớp quyền của một role</b> <em>Trust policy</em>: <b>ai</b> được mượn role (chỉ workflow trên nhánh <code>main</code> của repo này). <em>Permission policy</em>: mượn rồi thì <b>làm được gì</b> (chỉ thay code và gọi 2 Lambda).</div>
+    <h4>B1. Tạo role</h4>
+    <p class="path">Console → <b>IAM</b> → <b>Roles</b> → <b>Create role</b></p>
+    <table>
+      <tr><th>Ô</th><th>Giá trị</th></tr>
+      <tr><td>Trusted entity type</td><td><strong>Web identity</strong></td></tr>
+      <tr><td>Identity provider / Audience</td><td><code>token.actions.githubusercontent.com</code> / <code>sts.amazonaws.com</code></td></tr>
+      <tr><td>GitHub organization</td><td><code>huynhtam258</code></td></tr>
+      <tr><td>GitHub repository</td><td><code>ShopeeMini.Backend</code> (phân biệt hoa thường)</td></tr>
+      <tr><td>GitHub branch</td><td><code>main</code></td></tr>
+      <tr><td>Add permissions</td><td><strong>không tick gì</strong> → Next</td></tr>
+      <tr><td>Role name</td><td><code>shopeemini-github-deploy</code> → Create role</td></tr>
+    </table>
+    <div class="warn"><b>Không để trống repository và branch</b> Để trống thì Console điền <code>*</code>: mọi repo trên GitHub đều mượn được role của bạn.</div>
+
+    <h4>B2. Sửa trust policy cho khớp "immutable subject"</h4>
+    <p>Mở role → tab <b>Trust relationships</b> → <b>Edit trust policy</b> → thay toàn bộ (điền <code>&lt;ACCOUNT_ID&gt;</code>) → <b>Update policy</b>:</p>
+    <pre><code>{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Principal": {
+                "Federated": "arn:aws:iam::&lt;ACCOUNT_ID&gt;:oidc-provider/token.actions.githubusercontent.com"
+            },
+            "Condition": {
+                "StringEquals": {
+                    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                    "token.actions.githubusercontent.com:sub": "repo:huynhtam258@39258380/ShopeeMini.Backend@1408238214:ref:refs/heads/main"
+                }
+            }
+        }
+    ]
+}</code></pre>
+    <div class="warn"><b>Vì sao phải sửa tay?</b>
+      <ul>
+        <li>Wizard sinh <code>sub</code> dạng cũ <code>repo:huynhtam258/ShopeeMini.Backend:ref:refs/heads/main</code>.</li>
+        <li>Repo này bật <strong>immutable subject</strong>: token GitHub gửi <code>sub</code> kèm ID số của chủ repo (<code>@39258380</code>) và của repo (<code>@1408238214</code>).</li>
+        <li>Hai chuỗi không khớp thì pipeline báo <code>Not authorized to perform sts:AssumeRoleWithWebIdentity</code>. Lần chạy đầu tiên đã gặp đúng lỗi này.</li>
+        <li>Xem repo đang dùng dạng nào: <code>gh api repos/huynhtam258/ShopeeMini.Backend/actions/oidc/customization/sub</code> (trường <code>sub_claim_prefix</code>).</li>
+      </ul>
+    </div>
+    <div class="why"><b>Dạng có ID an toàn hơn</b> Nếu repo bị xóa rồi người khác tạo lại repo trùng tên, repo mới có ID khác nên vẫn không mượn được role. <code>StringEquals</code> bắt khớp chính xác, không cho ký tự đại diện <code>*</code>.</div>
+
+    <h4>B3. Gắn quyền vừa đủ</h4>
+    <p>Role → tab Permissions → <b>Add permissions → Create inline policy</b> → <b>JSON</b> → đặt tên <code>shopeemini-lambda-deploy</code>:</p>
+    <pre><code>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "lambda:UpdateFunctionCode",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:InvokeFunction"
+      ],
+      "Resource": [
+        "arn:aws:lambda:ap-southeast-1:&lt;ACCOUNT_ID&gt;:function:shopeemini-api",
+        "arn:aws:lambda:ap-southeast-1:&lt;ACCOUNT_ID&gt;:function:shopeemini-migrator"
+      ]
+    }
+  ]
+}</code></pre>
+    <table>
+      <tr><th>Quyền</th><th>Pipeline dùng để</th></tr>
+      <tr><td><code>UpdateFunctionCode</code></td><td>Upload zip mới lên 2 Lambda</td></tr>
+      <tr><td><code>GetFunction</code>, <code>GetFunctionConfiguration</code></td><td>Chờ Lambda cập nhật xong (<code>aws lambda wait</code>)</td></tr>
+      <tr><td><code>InvokeFunction</code></td><td>Gọi migrator để chạy migration</td></tr>
+    </table>
+    <p>Console có thể cảnh báo <code>shopeemini-migrator</code> chưa tồn tại: bỏ qua, function này tạo ở 12c.</p>
+    <div class="verify"><b>Kiểm tra</b> bằng công cụ giả lập quyền của IAM:
+      <pre><code>aws iam simulate-principal-policy --policy-source-arn arn:aws:iam::&lt;ACCOUNT_ID&gt;:role/shopeemini-github-deploy `
+  --action-names lambda:UpdateFunctionCode lambda:DeleteFunction `
+  --resource-arns arn:aws:lambda:ap-southeast-1:&lt;ACCOUNT_ID&gt;:function:shopeemini-api `
+  --query "EvaluationResults[].[EvalActionName,EvalDecision]" --output text</code></pre>
+      Kết quả: <code>UpdateFunctionCode allowed</code>, <code>DeleteFunction implicitDeny</code>.
+    </div>
+
+    <h3>12c. Lambda <code>shopeemini-migrator</code></h3>
+    <p>Làm giống hệt bước 7, chỉ khác <strong>tên</strong>, <strong>timeout</strong> và <strong>một biến môi trường</strong>.</p>
+    <h4>C1. Tạo function</h4>
+    <p class="path">Console → <b>Lambda</b> → <b>Create function</b> (Console mới: <b>Event Functions → Create Event Function</b>) → <b>Author from scratch</b></p>
+    <table>
+      <tr><th>Ô</th><th>Giá trị</th></tr>
+      <tr><td>Function name</td><td><code>shopeemini-migrator</code></td></tr>
+      <tr><td>Runtime / Architecture</td><td><strong>.NET 8 (C#/F#/PowerShell)</strong> / <strong>arm64</strong></td></tr>
+      <tr><td>Execution role</td><td><strong>Use an existing role</strong> → <code>shopeemini-lambda-role</code></td></tr>
+      <tr><td>Additional configurations → <strong>Enable VPC</strong></td><td>VPC default; tick <strong>cả 3</strong> subnet giống <code>shopeemini-api</code>; SG <strong>chỉ</strong> <code>shopeemini-lambda-sg</code></td></tr>
+    </table>
+    <div class="warn"><b>Chỗ hay sai</b>
+      <ul>
+        <li>Chọn nhầm role <code>shopeemini-github-deploy</code>: đó là role cho GitHub. Lambda cần role <em>của Lambda</em> (<code>shopeemini-lambda-role</code>, có sẵn quyền log, VPC, S3).</li>
+        <li>Sai security group: RDS chỉ nhận cổng 5432 từ <code>shopeemini-lambda-sg</code>, sai là migrator treo tới timeout.</li>
+        <li>Console không còn cho chọn .NET 8: tạo bằng CLI rồi cấu hình tiếp trên Console:
+          <pre><code>aws lambda create-function --function-name shopeemini-migrator --runtime dotnet8 --architectures arm64 `
+  --handler ShopeeMini.API --role arn:aws:iam::&lt;ACCOUNT_ID&gt;:role/shopeemini-lambda-role `
+  --zip-file fileb://publish/shopeemini-api.zip --memory-size 1024 --timeout 300 --region ap-southeast-1</code></pre></li>
+      </ul>
+    </div>
+    <h4>C2. Cấu hình</h4>
+    <div class="table-wrap"><table>
+      <tr><th>Ở đâu</th><th>Giá trị</th><th>Lý do</th></tr>
+      <tr><td>Code → Upload from → .zip file</td><td><code>publish/shopeemini-api.zip</code> (đóng gói như 7a)</td><td>Cần code để test; sau này pipeline tự thay</td></tr>
+      <tr><td>Code → Runtime settings → Handler</td><td><code>ShopeeMini.API</code></td><td>Giống <code>shopeemini-api</code></td></tr>
+      <tr><td>General configuration</td><td>Memory <strong>1024 MB</strong>, Timeout <strong>5 min</strong></td><td>Migration có thể lâu hơn một request</td></tr>
+      <tr><td>Environment variables</td><td>Copy <strong>đủ 6 biến</strong> từ <code>shopeemini-api</code> (mở tab thứ hai để copy); riêng <code>Database__MigrateOnStartup</code> = <strong><code>true</code></strong></td><td>Điểm khác duy nhất so với API</td></tr>
+      <tr><td>Concurrency</td><td><strong>Bỏ qua</strong></td><td>Tài khoản mới chỉ có 10 concurrency, AWS không cho đặt reserved. Workflow đã chặn 2 lần deploy chạy chồng nhau</td></tr>
+    </table></div>
+    <div class="table-wrap"><table>
+      <tr><th></th><th><code>shopeemini-api</code></th><th><code>shopeemini-migrator</code></th></tr>
+      <tr><td>Code, runtime, arch, handler, role, VPC, SG</td><td colspan="2">giống nhau</td></tr>
+      <tr><td>Timeout</td><td>30 giây</td><td><strong>300 giây</strong></td></tr>
+      <tr><td><code>Database__MigrateOnStartup</code></td><td><code>false</code></td><td><strong><code>true</code></strong></td></tr>
+      <tr><td>Ai gọi</td><td>API Gateway (người dùng)</td><td>Chỉ pipeline</td></tr>
+    </table></div>
+    <h4>C3. Test</h4>
+    <p>Tab <b>Test</b> → Create new event, tên <code>ci-migrate</code> → dán JSON của bước 7d (giống file <code>ci/migrate-event.json</code> pipeline dùng) → <b>Save</b> → <b>Test</b>.</p>
+    <div class="verify"><b>Kiểm tra:</b>
+      <ul>
+        <li>Khung xanh <em>Executing function: succeeded</em>, Response có <code>"statusCode": 200</code>.</li>
+        <li>CloudWatch → <code>/aws/lambda/shopeemini-migrator</code>: có <code>INIT_START</code>, <code>Init Duration ~2200 ms</code> (kết nối RDS + migrate) và <code>HTTP GET /api/categories responded 200</code>.</li>
+        <li>Không thấy dòng "No migrations to apply" là bình thường (log EF Core chỉ bật từ mức Warning). Cảnh báo <code>DataProtection … ephemeral key</code> vô hại.</li>
+        <li>Log group → Actions → <b>Edit retention setting(s)</b> → <b>2 weeks</b>.</li>
+      </ul>
+    </div>
+
+    <h3>12d. Khai báo role trên GitHub</h3>
+    <p class="path">GitHub repo → <b>Settings</b> → <b>Secrets and variables</b> → <b>Actions</b> → tab <b>Variables</b> → <b>New repository variable</b></p>
+    <table>
+      <tr><th>Name</th><th>Value</th></tr>
+      <tr><td><code>AWS_DEPLOY_ROLE_ARN</code></td><td><code>arn:aws:iam::&lt;ACCOUNT_ID&gt;:role/shopeemini-github-deploy</code></td></tr>
+    </table>
+    <div class="warn"><b>Tab Variables, không phải Secrets</b> Workflow đọc <code>${{ vars.AWS_DEPLOY_ROLE_ARN }}</code>. Tạo nhầm bên Secrets thì giá trị đọc ra rỗng. ARN không phải bí mật: biết ARN cũng không mượn được role.</div>
+    <div class="verify"><b>Kiểm tra</b> (cài GitHub CLI: <code>winget install GitHub.cli</code>, rồi <code>gh auth login</code>):
+      <pre><code>gh variable list --repo huynhtam258/ShopeeMini.Backend</code></pre>
+    </div>
+
+    <h3>12e. Push và theo dõi pipeline</h3>
+    <pre><code>git push origin main
+gh run watch          # hoặc tab Actions trên GitHub</code></pre>
+    <div class="table-wrap"><table>
+      <tr><th>Job / bước</th><th>Làm gì</th><th>Nếu đỏ</th></tr>
+      <tr><td><b>Build &amp; kiem tra</b> (~35 giây; chạy cả cho Pull Request)</td><td></td><td></td></tr>
+      <tr><td>Build (Release)</td><td>Biên dịch 4 project</td><td>Code lỗi</td></tr>
+      <tr><td>Kiem tra migration con thieu</td><td><code>dotnet ef migrations has-pending-model-changes</code></td><td>Sửa entity mà quên <code>migrations add</code></td></tr>
+      <tr><td><b>Deploy len AWS Lambda</b> (~1 phút; chỉ nhánh <code>main</code>)</td><td></td><td></td></tr>
+      <tr><td>Dong goi Lambda</td><td>Như 7a, trên máy Linux của GitHub</td><td></td></tr>
+      <tr><td>Dang nhap AWS (OIDC)</td><td>Token GitHub → credential 1 giờ</td><td>Sai 12a, 12b, 12d</td></tr>
+      <tr><td>Migrate database</td><td>Update code migrator → invoke (giống nút Test ở C3)</td><td>Migration lỗi hoặc migrator sai VPC, biến môi trường. API vẫn giữ code cũ</td></tr>
+      <tr><td>Cap nhat Lambda API</td><td>Update code <code>shopeemini-api</code></td><td></td></tr>
+      <tr><td>Smoke test</td><td><code>GET /api/categories</code> qua API Gateway phải trả 200</td><td>Xem CloudWatch của API</td></tr>
+    </table></div>
+    <p>Push vào <code>main</code> mà chỉ sửa <code>docs/**</code>, <code>**/*.md</code> hoặc <code>testing-api/**</code> thì không chạy deploy.</p>
+
+    <h3>12f. Kiểm tra code mới đã lên AWS</h3>
+    <ol class="do">
+      <li><b>So mã băm:</b> GitHub → Actions → lần chạy mới nhất → job <em>Deploy len AWS Lambda</em> → bước <em>Cap nhat Lambda API</em>: dòng dạng <code>pYaNMHHiu2F1…oqI=</code>. Lambda → <code>shopeemini-api</code> → tab <b>Code</b> → <b>Code properties → SHA256 hash</b> phải giống hệt. <code>shopeemini-migrator</code> cũng cùng mã.</li>
+      <li><b>CloudTrail:</b> Event history → Event name = <code>UpdateFunctionCode20150331v2</code>. Cột User name là <code>GitHubActions</code> nghĩa là pipeline đã thay code (có thể trễ 5–15 phút).</li>
+      <li><b>Terminal:</b> <code>aws lambda get-function-configuration --function-name shopeemini-api --query "[LastModified,CodeSha256]" --output text</code>. Giờ là UTC, cộng 7 tiếng ra giờ Việt Nam.</li>
+    </ol>
+    <div class="note"><b>Đừng so với zip build ở máy</b> Mỗi lần build .NET nhúng thời điểm build vào file, nên cùng code vẫn ra mã băm khác. Luôn so với mã băm in trong log pipeline.</div>
+
+    <h3>12g. (Tùy chọn) Làm 12a–12c bằng một lệnh</h3>
+    <p>Khi đã hiểu các bước, <code>ci/setup-cicd.ps1</code> tạo hoặc cập nhật OIDC provider, role (tự hỏi GitHub dạng <code>sub</code> nếu có <code>gh</code>) và migrator, rồi in ra ARN cho 12d. Chạy lại nhiều lần vẫn an toàn.</p>
+    <pre><code>.\ci\setup-cicd.ps1</code></pre>
+
+    <div class="warn"><b>Bảo mật</b>
+      <ul>
+        <li>Repo public: log Actions ai cũng đọc được. Không bao giờ <code>echo</code> mật khẩu trong workflow.</li>
+        <li>Đổi biến môi trường của <code>shopeemini-api</code> (mật khẩu DB, JWT…) thì sửa luôn <code>shopeemini-migrator</code>, hoặc chạy lại script ở 12g.</li>
+        <li>Đừng dùng tài khoản root cho việc hằng ngày; bật MFA cho root, dùng IAM user.</li>
+      </ul>
+    </div>
+    <div class="verify"><b>Kiểm tra cuối:</b> tab Actions có lần chạy <em>CI/CD</em> với 2 job xanh và mục <em>Deploy thanh cong</em> ở Summary; mã băm trên Lambda khớp log pipeline; <code>/api/categories</code> vẫn trả 200.</div>
   </section>
 
   <!-- ================================================================ COST -->
@@ -728,6 +1022,7 @@ Invoke-RestMethod "$api/api/users/me" -Headers @{ Authorization = "Bearer $token
         <tr><td>IPv4 public của RDS</td><td>~3,6 USD</td><td>Chỉ khi Public access = Yes</td></tr>
         <tr><td>Lambda, API Gateway, S3, CloudWatch</td><td>~0</td><td>Nằm trong mức miễn phí với lưu lượng học tập</td></tr>
         <tr><td>S3 Gateway Endpoint</td><td>0</td><td>Thay cho NAT Gateway (~35 USD)</td></tr>
+        <tr><td>CI/CD (GitHub Actions, Lambda migrator, OIDC)</td><td>~0</td><td>Actions miễn phí cho repo public; migrator chỉ chạy vài giây mỗi lần deploy; IAM miễn phí</td></tr>
       </tbody>
     </table>
     <p class="lead">Tài khoản tạo sau 15/7/2025 không còn 750 giờ RDS miễn phí; chi phí trừ vào credit (100 USD + tối đa 100 USD từ các hoạt động trong <em>Billing → Free tier</em>).</p>
@@ -749,6 +1044,11 @@ Invoke-RestMethod "$api/api/users/me" -Headers @{ Authorization = "Bearer $token
         <tr><td>401 với token cũ</td><td>Token hết hạn (15 phút) hoặc lấy từ server local (JWT key khác)</td></tr>
         <tr><td>Request đầu chậm 3–6 giây</td><td>Cold start của .NET trong Lambda, bình thường</td></tr>
         <tr><td>429</td><td>Rate limiter của app: 100 request/phút/IP</td></tr>
+        <tr><td>Pipeline: <code>Not authorized to perform sts:AssumeRoleWithWebIdentity</code></td><td><code>sub</code> trong trust policy không khớp token GitHub. Hay gặp nhất: repo bật immutable subject mà trust policy dùng dạng cũ (12b, B2). Hoặc chạy từ nhánh khác <code>main</code>, sai ARN ở 12d</td></tr>
+        <tr><td>Pipeline: <code>Credentials could not be loaded</code></td><td>Chưa tạo variable <code>AWS_DEPLOY_ROLE_ARN</code>, hoặc tạo nhầm bên tab Secrets</td></tr>
+        <tr><td>Pipeline: <code>ResourceNotFoundException … shopeemini-migrator</code></td><td>Chưa làm 12c, hoặc đặt tên khác</td></tr>
+        <tr><td>Pipeline: bước Migrate database <code>FunctionError</code> / timeout</td><td>Đọc log ngay dưới bước đó. Timeout: migrator sai VPC/SG. <code>password authentication failed</code>: copy sai <code>ConnectionStrings__Default</code></td></tr>
+        <tr><td>Pipeline: bước Kiem tra migration con thieu fail</td><td>Đổi entity mà chưa <code>dotnet ef migrations add</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -757,13 +1057,15 @@ Invoke-RestMethod "$api/api/users/me" -Headers @{ Authorization = "Bearer $token
   <h2 id="cleanup">Dọn dẹp (xóa hết)</h2>
   <div class="card">
     <ol class="do">
+      <li><b>GitHub</b> → Settings → Secrets and variables → Actions → xóa variable <code>AWS_DEPLOY_ROLE_ARN</code> (hoặc xóa file workflow) để pipeline không chạy vào tài nguyên đã xóa.</li>
       <li><b>API Gateway</b> → <code>shopeemini-api</code> → Delete.</li>
-      <li><b>Lambda</b> → <code>shopeemini-api</code> → Delete. Network interface trong VPC được gỡ dần, có thể mất 20–40 phút.</li>
+      <li><b>Lambda</b> → <code>shopeemini-api</code> và <code>shopeemini-migrator</code> → Delete. Network interface trong VPC được gỡ dần, có thể mất 20–40 phút.</li>
       <li><b>RDS</b> → <code>shopeemini-db</code> → Delete, bỏ tick <em>final snapshot</em> nếu không cần dữ liệu.</li>
       <li><b>S3</b> → bucket hóa đơn → Empty → Delete.</li>
       <li><b>VPC → Endpoints</b> → <code>shopeemini-s3</code> → Delete.</li>
       <li><b>Security Groups</b>: xóa <code>shopeemini-db-sg</code> trước (nó tham chiếu lambda-sg), rồi <code>shopeemini-lambda-sg</code>. Báo "dependent object" thì chờ network interface của Lambda gỡ xong.</li>
-      <li><b>IAM</b> → <code>shopeemini-lambda-role</code> → Delete. <b>CloudWatch</b> → log group → Delete.</li>
+      <li><b>IAM</b> → Roles → <code>shopeemini-lambda-role</code> và <code>shopeemini-github-deploy</code> → Delete. <b>IAM → Identity providers</b> → <code>token.actions.githubusercontent.com</code> → Delete (nếu không repo nào khác dùng).</li>
+      <li><b>CloudWatch</b> → log group <code>/aws/lambda/shopeemini-api</code> và <code>/aws/lambda/shopeemini-migrator</code> → Delete.</li>
     </ol>
   </div>
 
@@ -782,6 +1084,7 @@ Invoke-RestMethod "$api/api/users/me" -Headers @{ Authorization = "Bearer $token
         <tr><td>6</td><td>SAM tự sinh role từ <code>Policies: S3WritePolicy</code> + <code>VpcConfig</code></td></tr>
         <tr><td>7</td><td><code>ApiFunction</code>, <code>ApiLogGroup</code></td></tr>
         <tr><td>8</td><td><code>Api</code> + <code>Events.Proxy</code> (SAM tự sinh resource, method, permission, deployment, stage)</td></tr>
+        <tr><td>12</td><td><em>không có trong template</em>: <code>ci/setup-cicd.ps1</code> + <code>.github/workflows/ci-cd.yml</code>. Pipeline được viết cho hạ tầng dựng tay (tên function cố định), không dùng <code>sam deploy</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -813,7 +1116,8 @@ Invoke-RestMethod "$api/api/users/me" -Headers @{ Authorization = "Bearer $token
       <ul>
         <li>Runtime <code>dotnet8</code> đã hết hỗ trợ từ 10/11/2026.</li>
         <li>Từ 01/02/2027 không tạo function mới, từ 03/03/2027 không cập nhật được.</li>
-        <li>Nâng project + EF Core/Npgsql lên 10, đổi runtime Lambda sang <code>dotnet10</code>.</li>
+        <li>Nâng project + EF Core/Npgsql lên 10, đổi runtime của <strong>cả 2</strong> Lambda (<code>shopeemini-api</code>, <code>shopeemini-migrator</code>) sang <code>dotnet10</code>, sửa <code>--framework</code> trong workflow.</li>
+        <li>Không nâng thì từ 03/03/2027 bước <code>update-function-code</code> của pipeline sẽ fail.</li>
       </ul>
     </div>
   </div>

@@ -1,5 +1,9 @@
 # Deploy backend lên AWS (giai đoạn 1: chỉ backend)
 
+> **Hạ tầng đang chạy không dùng tài liệu này.** Stack SAM `shopeemini-be` đã bị xóa (27/11/2026). Hạ tầng hiện tại được dựng tay theo [AWS_DEPLOY_MANUAL.md](AWS_DEPLOY_MANUAL.md) (bản trực quan: [aws-backend-deploy.html](aws-backend-deploy.html)), và deploy tự động bằng GitHub Actions theo **Bước 12** ở đó, chi tiết trong [CICD.md](CICD.md).
+>
+> Nếu quay lại dùng SAM, pipeline phải sửa theo: function do template tạo tên là `<StackName>-api` (ví dụ `shopeemini-be-api`), không phải `shopeemini-api`. Template cũng chưa có Lambda `shopeemini-migrator`, nên phải thêm vào template hoặc tạo riêng như Bước 12c. Sau đó sửa `API_FUNCTION`, `MIGRATOR_FUNCTION` và `API_BASE_URL` trong workflow, cùng `Resource` trong inline policy của role `shopeemini-github-deploy`.
+
 Giai đoạn này đưa API lên AWS và gọi thẳng qua URL của API Gateway. CloudFront, S3 frontend và Cognito làm ở giai đoạn sau; khi đó backend không cần dựng lại, chỉ thêm phía trước.
 
 ```
