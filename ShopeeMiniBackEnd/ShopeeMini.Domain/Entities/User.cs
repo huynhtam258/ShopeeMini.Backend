@@ -6,7 +6,17 @@ namespace ShopeeMini.Domain.Entities;
 public class User : BaseEntity
 {
     public string Email { get; set; } = default!;
-    public string PasswordHash { get; set; } = default!;
+
+    /// <summary>
+    /// BCrypt hash cho luồng đăng nhập cũ (JWT tự phát hành). Null với user tạo qua Cognito.
+    /// </summary>
+    public string? PasswordHash { get; set; }
+
+    /// <summary>
+    /// Claim "sub" của user trong Cognito User Pool. Null nếu user chưa từng đăng nhập bằng Cognito.
+    /// </summary>
+    public string? CognitoSub { get; set; }
+
     public string FullName { get; set; } = default!;
     public string? Phone { get; set; }
     public UserRole Role { get; set; } = UserRole.User;

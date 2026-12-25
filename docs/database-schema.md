@@ -66,6 +66,7 @@ erDiagram
         bigint Id PK
         citext Email UK
         text PasswordHash
+        varchar CognitoSub UK
         varchar FullName
         varchar Phone
         varchar Role
@@ -188,7 +189,8 @@ Tài khoản người dùng, cả Admin và User. Entity: [User.cs](../ShopeeMin
 | Cột | Kiểu | Null | Ghi chú |
 |---|---|---|---|
 | `Email` | `citext` | NOT NULL | Duy nhất, không phân biệt hoa thường. Tối đa 256 ký tự (validator) |
-| `PasswordHash` | `text` | NOT NULL | BCrypt Enhanced, work factor 12 (dạng `$2a$12$...`) |
+| `PasswordHash` | `text` | NULL | BCrypt Enhanced, work factor 12 (dạng `$2a$12$...`). `NULL` với user tạo qua Cognito (Cognito giữ mật khẩu) |
+| `CognitoSub` | `varchar(64)` | NULL | Claim `sub` của user trong Cognito User Pool. Ghi bởi `POST /api/auth/cognito/sync`. `NULL` nếu chưa từng đăng nhập Cognito |
 | `FullName` | `varchar(200)` | NOT NULL | |
 | `Phone` | `varchar(20)` | NULL | |
 | `Role` | `varchar(20)` | NOT NULL | `User` \| `Admin`. Đăng ký qua API luôn là `User` |
@@ -199,6 +201,7 @@ Tài khoản người dùng, cả Admin và User. Entity: [User.cs](../ShopeeMin
 | Tên | Cột | Unique |
 |---|---|---|
 | `IX_Users_Email` | `Email` | ✅ |
+| `IX_Users_CognitoSub` | `CognitoSub` | ✅ (lọc `"CognitoSub" IS NOT NULL`) |
 
 Cột kiểu `citext` nên ràng buộc unique và phép so sánh email đều **không phân biệt hoa thường**.
 

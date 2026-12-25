@@ -39,3 +39,11 @@ public class ChangePasswordRequestValidator : AbstractValidator<ChangePasswordRe
         RuleFor(x => x.NewPassword).NotEmpty().MinimumLength(6).MaximumLength(100);
     }
 }
+
+public class CognitoSyncRequestValidator : AbstractValidator<CognitoSyncRequestDto>
+{
+    public CognitoSyncRequestValidator()
+    {
+        RuleFor(x => x.IdToken).NotEmpty().WithMessage("Thiếu ID token.").MaximumLength(8192);
+    }
+}

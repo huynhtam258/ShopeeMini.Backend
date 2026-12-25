@@ -1,16 +1,12 @@
-using System.Text;
 using System.Threading.RateLimiting;
 using Amazon.Lambda.AspNetCoreServer.Hosting;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
 using ShopeeMini.API.Auth;
 using ShopeeMini.API.Filters;
 using ShopeeMini.API.Middleware;
 using ShopeeMini.Application;
-using ShopeeMini.Application.Common.Models;
 using ShopeeMini.Application.Interfaces;
 using ShopeeMini.Infrastructure;
 using ShopeeMini.Infrastructure.Persistence;
@@ -81,7 +77,7 @@ builder.Services.AddSwaggerGen(c =>
         Scheme = "bearer",
         BearerFormat = "JWT",
         In = ParameterLocation.Header,
-        Description = "Nhập JWT access token (không cần tiền tố 'Bearer ')."
+        Description = "Nhập access token (JWT cũ hoặc access token Cognito), không cần tiền tố 'Bearer '."
     });
     c.AddSecurityRequirement(new OpenApiSecurityRequirement
     {
@@ -92,25 +88,9 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-// ---------- JWT Authentication ----------
-var jwtSettings = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>()
-    ?? throw new InvalidOperationException("Missing 'Jwt' configuration section.");
-
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = jwtSettings.Issuer,
-            ValidateAudience = true,
-            ValidAudience = jwtSettings.Audience,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Convert.FromBase64String(jwtSettings.SigningKey)),
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.FromSeconds(30)
-        };
-    });
+// ---------- Authentication: JWT cũ + Cognito (chạy song song) ----------
+// Chi tiết ở Auth/AuthenticationSetup.cs. Chưa cấu hình section "Cognito" thì chỉ chạy JWT cũ.
+builder.Services.AddShopeeMiniAuthentication(builder.Configuration);
 
 builder.Services.AddAuthorization();
 

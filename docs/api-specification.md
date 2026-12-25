@@ -26,6 +26,15 @@ Authorization: Bearer <accessToken>
 
 `accessToken` lấy từ `POST /api/auth/login`, `register` hoặc `refresh`. Access token sống 15 phút, refresh token 7 ngày (cấu hình được). Hết hạn access token thì gọi `POST /api/auth/refresh`.
 
+**Đang chuyển sang Cognito** ([kế hoạch](../../docs/PLAN_AUTH_COGNITO.md)): backend nhận **cả hai** loại token và chọn cách kiểm tra theo claim `iss`:
+
+| Token | Lấy ở đâu | Ghi chú |
+|---|---|---|
+| JWT cũ (HS256) | `POST /api/auth/login`, `register`, `refresh` | Sẽ bỏ khi frontend chuyển hẳn sang Cognito |
+| **Access token** Cognito (RS256) | Frontend đăng nhập Cognito qua Amplify | Phải gọi `POST /api/auth/cognito/sync` một lần sau khi đăng nhập. Gửi **ID token** vào API thường sẽ bị 401 |
+
+Vai trò của token Cognito lấy từ group: thuộc group `Admin` là Admin, không thuộc group nào là User. Lỗi 401 của token Cognito trả theo envelope, `message` là một trong: "Bạn cần đăng nhập để thực hiện thao tác này.", "Phiên đăng nhập đã hết hạn.", "Token không hợp lệ.", "Token không hợp lệ cho ứng dụng này.", "Tài khoản chưa được đồng bộ, vui lòng đăng nhập lại.", "Tài khoản đã bị khóa."
+
 Ký hiệu quyền dùng trong tài liệu:
 
 | Ký hiệu | Ý nghĩa |
@@ -152,6 +161,7 @@ Fixed window theo IP: mặc định **100 request / 60 giây / IP**, không có 
 | 2 | POST | `/api/auth/login` | 🌐 | Đăng nhập |
 | 3 | POST | `/api/auth/refresh` | 🌐 | Cấp lại token (rotation) |
 | 4 | POST | `/api/auth/logout` | 🌐 | Thu hồi refresh token |
+| 4a | POST | `/api/auth/cognito/sync` | 🌐 | Tạo/liên kết user từ ID token Cognito |
 | 5 | GET | `/api/users/me` | 🔑 | Hồ sơ của tôi |
 | 6 | PUT | `/api/users/me/password` | 🔑 | Đổi mật khẩu |
 | 7 | GET | `/api/categories` | 🌐 | Danh sách danh mục |
@@ -283,6 +293,36 @@ Thu hồi refresh token được gửi lên. Access token hiện tại **không*
 
 **Response 200** `"Đăng xuất thành công"`, `data: null`. Luôn trả 200 kể cả khi token không tồn tại hoặc đã bị thu hồi.
 
+### 3.5. `POST /api/auth/cognito/sync` 🌐
+
+Frontend gọi ngay sau khi đăng nhập Cognito thành công. Backend kiểm tra chữ ký ID token bằng JWKS của user pool, rồi:
+
+1. Có user mang `CognitoSub` = `sub` của token thì cập nhật email, họ tên, số điện thoại, vai trò theo token.
+2. Chưa có thì tìm user cũ cùng email: liên kết (ghi `CognitoSub`) nếu token có `email_verified = true`.
+3. Không có ai thì tạo user mới (không có `PasswordHash`).
+
+Sau đó xóa cache "sub → UserId" của user này, để thay đổi có hiệu lực ngay.
+
+**Body** — `CognitoSyncRequestDto`
+
+| Trường | Kiểu | Bắt buộc | Ràng buộc |
+|---|---|---|---|
+| `idToken` | string | ✅ | ID token (không phải access token), tối đa 8192 ký tự |
+
+**Response 200** `"Đồng bộ tài khoản thành công"`, `data` là `UserProfileDto` (như 4.1).
+
+**Lỗi**
+
+| HTTP | Khi nào | `message` |
+|---|---|---|
+| 400 | Backend chưa cấu hình section `Cognito` | "Hệ thống chưa bật đăng nhập bằng Cognito." |
+| 400 | Thiếu `idToken` | Lỗi validate |
+| 401 | Sai chữ ký, sai issuer/audience, hết hạn | "ID token không hợp lệ hoặc đã hết hạn." |
+| 401 | Gửi access token thay vì ID token | "Cần gửi ID token, không phải access token." (thường bị chặn sớm ở bước kiểm tra audience nên nhận message phía trên) |
+| 403 | Email trùng user cũ nhưng Cognito chưa xác minh email | "Email chưa được xác minh nên chưa thể liên kết với tài khoản cũ." |
+| 403 | User bị khóa (`IsActive = false`) | "Tài khoản đã bị khóa." |
+| 409 | Email đã liên kết với một `sub` Cognito khác | "Email này đã được liên kết với một tài khoản Cognito khác." |
+
 ---
 
 ## 4. Users — `/api/users`
@@ -326,6 +366,8 @@ Thu hồi refresh token được gửi lên. Access token hiện tại **không*
 | 404 | `Người dùng với id '{id}' không tồn tại.` |
 
 Đổi mật khẩu **không** thu hồi các refresh token đang có.
+
+User tạo qua Cognito (không có `PasswordHash`) gọi endpoint này nhận 400 "Tài khoản đăng nhập bằng Cognito, vui lòng đổi mật khẩu tại trang hồ sơ.". Frontend đổi mật khẩu của user Cognito bằng Amplify `updatePassword`, không qua backend.
 
 ---
 

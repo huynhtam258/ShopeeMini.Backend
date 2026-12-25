@@ -58,6 +58,19 @@ Parameters:
     Default: http://localhost:3000
     Description: Origin cua frontend duoc goi API (sau nay doi thanh domain CloudFront)
 
+  # ---------- Cognito (de trong = backend chi chay JWT cu) ----------
+  # Gia tri lay tu ci/setup-cognito.ps1
+  CognitoUserPoolId:
+    Type: String
+    Default: ""
+  CognitoAppClientId:
+    Type: String
+    Default: ""
+  CognitoJwks:
+    Type: String
+    Default: ""
+    Description: JSON JWKS cua user pool (Lambda trong VPC khong co NAT nen khong tu tai duoc)
+
 Conditions:
   ShouldCreateS3Endpoint: !Equals [!Ref CreateS3Endpoint, "true"]
   HasAdminIp: !Not [!Equals [!Ref AdminIpCidr, "none"]]
@@ -197,6 +210,10 @@ Resources:
           Cors__AllowedOrigins__0: !Ref CorsAllowedOrigin
           InvoiceStorage__Bucket: !Ref InvoiceBucket
           Database__MigrateOnStartup: "false"
+          Cognito__Region: !Ref AWS::Region
+          Cognito__UserPoolId: !Ref CognitoUserPoolId
+          Cognito__AppClientId: !Ref CognitoAppClientId
+          Cognito__Jwks: !Ref CognitoJwks
       Policies:
         - S3WritePolicy:
             BucketName: !Ref InvoiceBucket

@@ -238,6 +238,24 @@ Hai lớp:
 
 Mỗi admin có tối đa 1 shop (unique index `Shops.OwnerUserId`). Nếu admin chưa có shop, `AdminProductService.GetOrCreateShopAsync` tự tạo shop tên `"{FullName}'s Shop"` ở lần gọi đầu tiên.
 
+### 5.4. Cognito (đang chuyển đổi)
+
+Kế hoạch đầy đủ: [docs/PLAN_AUTH_COGNITO.md](../../docs/PLAN_AUTH_COGNITO.md). Code nằm ở [Auth/AuthenticationSetup.cs](../ShopeeMiniBackEnd/ShopeeMini.API/Auth/AuthenticationSetup.cs) và [Auth/CognitoTokenValidator.cs](../ShopeeMiniBackEnd/ShopeeMini.API/Auth/CognitoTokenValidator.cs).
+
+| Scheme | Vai trò |
+|---|---|
+| `Bearer` (mặc định) | Policy scheme, chỉ đọc claim `iss` của token rồi chuyển tiếp. Chưa cấu hình section `Cognito` thì luôn chuyển sang `Legacy` |
+| `Legacy` | JWT HS256 tự phát hành (mục 5.1–5.2), giữ nguyên |
+| `Cognito` | Access token RS256 của User Pool. `MapInboundClaims = false`, `RoleClaimType = "cognito:groups"`, không kiểm tra `aud` (access token không có), thay vào đó kiểm tra `token_use = access` và `client_id` |
+
+Khi access token Cognito hợp lệ, `OnTokenValidated` tra `sub → (UserId, IsActive)` trong bảng `Users` (cache `IMemoryCache` 5 phút, không cache trường hợp chưa có user), rồi gắn `ClaimTypes.NameIdentifier = UserId`. Nhờ vậy `CurrentUserService`, `IdempotencyFilter` và mọi service vẫn dùng `long userId` như cũ. User không thuộc group nào được gắn thêm `cognito:groups = User`.
+
+`CurrentUserService.Role` dùng `IsInRole`, đúng cho cả hai loại token.
+
+User được tạo hoặc liên kết trong DB qua `POST /api/auth/cognito/sync` (frontend gửi ID token sau khi đăng nhập), không dùng Lambda trigger. Lý do: trigger không ghi được vào Postgres local khi dev, và sẽ chặn đăng nhập khi RDS đang tắt.
+
+**Khóa ký:** Lambda nằm trong VPC không có NAT nên không tải được JWKS. Trên Lambda đặt `Cognito__Jwks` (nội dung JSON, lấy bằng [ci/setup-cognito.ps1](../ci/setup-cognito.ps1)); local để trống thì backend tự tải qua endpoint OpenID Connect discovery.
+
 ---
 
 ## 6. Response chuẩn và xử lý lỗi
@@ -369,6 +387,8 @@ Thông báo được tạo **đồng bộ, trong cùng DB transaction** với ng
 | Mọi `IValidator<T>` | Scoped (mặc định của `AddValidatorsFromAssembly`) | Application |
 | `ICurrentUserService` → `CurrentUserService` | Scoped | API |
 | `ValidationFilter`, `IdempotencyFilter` | Scoped | API |
+| `CognitoTokenValidator`, `IConfigurationManager<OpenIdConnectConfiguration>` (nguồn khóa Cognito) | Singleton | API (`AddShopeeMiniAuthentication`) |
+| `IMemoryCache` | Singleton | API (`AddShopeeMiniAuthentication`) |
 
 Mọi service trong một request dùng chung một `AppDbContext`, nên `IdempotencyService` và `OrderService` nằm trên cùng change tracker.
 
@@ -402,6 +422,10 @@ File [appsettings.json](../ShopeeMiniBackEnd/ShopeeMini.API/appsettings.json):
 | `RateLimiting:WindowSeconds` | 60 | Độ dài cửa sổ |
 | `RateLimiting:QueueLimit` | 0 | Số request được xếp hàng khi vượt hạn mức |
 | `Serilog:FilePath` | `Logs/log-.txt` | File sink |
+| `Cognito:Region` / `Cognito:UserPoolId` / `Cognito:AppClientId` | `ap-southeast-1` / trống / trống | Bật xác thực Cognito (mục 5.4). Trống thì chỉ chạy JWT cũ |
+| `Cognito:Jwks` | trống | JWKS của user pool (bắt buộc trên Lambda) |
+| `Cognito:AdminGroup` | `Admin` | Group được coi là Admin |
+| `Cognito:UserCacheSeconds` | 300 | Thời gian cache tra `sub → UserId` |
 
 Cổng chạy local (theo [launchSettings.json](../ShopeeMiniBackEnd/ShopeeMini.API/Properties/launchSettings.json)): `http://localhost:5019` và `https://localhost:7031`. Swagger UI ở `/swagger`, chỉ bật khi `ASPNETCORE_ENVIRONMENT=Development`.
 

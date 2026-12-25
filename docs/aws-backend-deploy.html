@@ -145,6 +145,7 @@
   <a href="#s12" data-step="12"><span class="dot"></span>12. CI/CD GitHub Actions</a>
   <hr>
   <a href="#cost">Chi phí</a>
+  <a href="#pause">Tạm dừng tiết kiệm</a>
   <a href="#errors">Lỗi thường gặp</a>
   <a href="#cleanup">Dọn dẹp</a>
   <a href="#iac">Đối chiếu template.yaml</a>
@@ -734,7 +735,7 @@ Invoke-RestMethod "$api/api/users/me" -Headers @{ Authorization = "Bearer $token
       <tr><td>Quay lại bản trước</td><td>GitHub → Actions → mở lần chạy xanh trước đó → <b>Re-run all jobs</b>. Migration không tự rollback.</td></tr>
       <tr><td>Xem log</td><td>CloudWatch → Log groups → <code>/aws/lambda/shopeemini-api</code>. Đặt <em>retention</em> 2 weeks.</td></tr>
       <tr><td>Đổi origin CORS</td><td>Sửa biến <code>Cors__AllowedOrigins__0</code> (thêm <code>__1</code>, <code>__2</code> nếu nhiều origin).</td></tr>
-      <tr><td>Tạm nghỉ</td><td>RDS → Actions → <em>Stop temporarily</em> (tự bật lại sau 7 ngày).</td></tr>
+      <tr><td>Tạm nghỉ</td><td>RDS → Actions → <em>Stop temporarily</em> (tự bật lại sau 7 ngày). Chi tiết: <a href="#pause">Tạm dừng để tiết kiệm</a>.</td></tr>
     </table></div>
   </section>
 
@@ -1026,6 +1027,50 @@ gh run watch          # hoặc tab Actions trên GitHub</code></pre>
       </tbody>
     </table>
     <p class="lead">Tài khoản tạo sau 15/7/2025 không còn 750 giờ RDS miễn phí; chi phí trừ vào credit (100 USD + tối đa 100 USD từ các hoạt động trong <em>Billing → Free tier</em>).</p>
+  </div>
+
+  <!-- ================================================================ PAUSE -->
+  <h2 id="pause">Tạm dừng để tiết kiệm</h2>
+  <div class="card">
+    <p class="lead">Gần như toàn bộ chi phí nằm ở RDS. Lambda, API Gateway, S3 và CloudWatch tính theo lượt gọi, không ai gọi thì ~0 USD, không cần tắt.</p>
+
+    <h3>Stop RDS trên Console</h3>
+    <p class="path">Console → region <b>Asia Pacific (Singapore)</b> → <b>Aurora and RDS</b> → <b>Databases</b></p>
+    <ol class="do">
+      <li>Tick ô tròn cạnh <code>shopeemini-db</code> (cột <em>Status</em> phải là <b>Available</b>).</li>
+      <li>Góc trên bên phải: <b>Actions</b> → <b>Stop temporarily</b>.</li>
+      <li>Ô <em>Save the DB instance in a snapshot</em>: <strong>không cần tick</strong>, stop không làm mất dữ liệu.</li>
+      <li>Tick ô xác nhận "DB sẽ tự bật lại sau 7 ngày" → bấm <b>Stop temporarily</b>.</li>
+      <li>Status chuyển <b>Stopping</b> → vài phút sau <b>Stopped</b>.</li>
+    </ol>
+    <p><b>Bật lại:</b> tick <code>shopeemini-db</code> → <b>Actions</b> → <b>Start</b>, chờ 5–10 phút tới khi <b>Available</b>.</p>
+    <p>Hoặc bằng CLI:</p>
+    <pre><code>aws rds stop-db-instance  --db-instance-identifier shopeemini-db --region ap-southeast-1
+aws rds start-db-instance --db-instance-identifier shopeemini-db --region ap-southeast-1</code></pre>
+
+    <div class="warn"><b>Lưu ý khi DB đang Stopped</b>
+      <ul>
+        <li>Vẫn trả tiền ổ đĩa 20 GB + backup (~3 USD/tháng), chỉ hết tiền giờ chạy instance.</li>
+        <li><strong>AWS tự bật lại sau 7 ngày</strong>. Chưa dùng thì vào stop lại.</li>
+        <li>API trả 504 (Lambda không nối được DB). Đừng push lên <code>main</code>: pipeline sẽ fail ở bước migrate.</li>
+      </ul>
+    </div>
+
+    <h3>Nghỉ lâu (vài tuần trở lên): snapshot rồi xóa</h3>
+    <ol class="do">
+      <li><b>Databases</b> → tick <code>shopeemini-db</code> → <b>Actions</b> → <b>Delete</b> → <strong>tick</strong> <em>Create final snapshot</em> → xác nhận. Chỉ còn trả tiền snapshot (vài chục cent/tháng).</li>
+      <li>Quay lại: <b>Snapshots</b> → chọn snapshot → <b>Actions</b> → <b>Restore snapshot</b>. Đặt lại tên <code>shopeemini-db</code>, cùng VPC, security group <code>shopeemini-db-sg</code>, <b>Not publicly accessible</b>, db.t4g.micro.</li>
+      <li>Nếu endpoint đổi: cập nhật <code>ConnectionStrings__Default</code> trong biến môi trường của <strong>cả</strong> <code>shopeemini-api</code> và <code>shopeemini-migrator</code>.</li>
+    </ol>
+
+    <h3>Kiểm tra để không bị tính tiền ngầm</h3>
+    <ul>
+      <li><code>shopeemini-db</code> → tab <b>Connectivity &amp; security</b> → <b>Publicly accessible = No</b> (nếu Yes: ~3,6 USD/tháng tiền IPv4).</li>
+      <li><b>VPC → NAT gateways</b> trống (~35 USD/tháng mỗi cái). <b>VPC → Endpoints</b> chỉ có <code>shopeemini-s3</code> loại <em>Gateway</em> (miễn phí); endpoint loại <em>Interface</em> tốn ~7–8 USD/tháng.</li>
+      <li>RDS không bật Performance Insights / Enhanced monitoring.</li>
+      <li>CloudWatch log group của 2 Lambda đã đặt <em>retention</em>.</li>
+      <li>Đã có <b>Billing → Budgets</b> với email cảnh báo (bước 0.4).</li>
+    </ul>
   </div>
 
   <!-- ================================================================ ERRORS -->

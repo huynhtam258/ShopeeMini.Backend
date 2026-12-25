@@ -23,12 +23,16 @@ public class CurrentUserService : ICurrentUserService
         }
     }
 
+    // Dùng IsInRole thay vì đọc ClaimTypes.Role: token cũ để role ở ClaimTypes.Role, còn token Cognito
+    // để ở "cognito:groups". Mỗi scheme khai báo RoleClaimType riêng nên IsInRole đúng cho cả hai.
     public UserRole? Role
     {
         get
         {
-            var value = User?.FindFirstValue(ClaimTypes.Role);
-            return Enum.TryParse<UserRole>(value, out var role) ? role : null;
+            if (!IsAuthenticated) return null;
+            if (User!.IsInRole(nameof(UserRole.Admin))) return UserRole.Admin;
+            if (User.IsInRole(nameof(UserRole.User))) return UserRole.User;
+            return null;
         }
     }
 }

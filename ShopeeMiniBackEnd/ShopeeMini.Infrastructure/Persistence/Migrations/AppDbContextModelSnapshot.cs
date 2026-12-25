@@ -484,6 +484,10 @@ namespace ShopeeMini.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("CognitoSub")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -500,7 +504,6 @@ namespace ShopeeMini.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<string>("PasswordHash")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("Phone")
@@ -516,6 +519,10 @@ namespace ShopeeMini.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CognitoSub")
+                        .IsUnique()
+                        .HasFilter("\"CognitoSub\" IS NOT NULL");
 
                     b.HasIndex("Email")
                         .IsUnique();

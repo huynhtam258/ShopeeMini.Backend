@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
+using ShopeeMini.API.Auth;
 using ShopeeMini.Application.Features.Auth;
 using ShopeeMini.Application.Features.Auth.Dtos;
 
@@ -44,5 +46,23 @@ public class AuthController : ApiControllerBase
     {
         await _authService.LogoutAsync(request.RefreshToken, ct);
         return SuccessResponse("Đăng xuất thành công");
+    }
+
+    /// <summary>
+    /// Gọi ngay sau khi đăng nhập Cognito: tạo user trong DB (lần đầu) hoặc liên kết user cũ theo email,
+    /// cập nhật họ tên/số điện thoại/vai trò từ ID token, rồi trả hồ sơ (có id và role) cho frontend.
+    /// </summary>
+    [HttpPost("cognito/sync")]
+    [AllowAnonymous]
+    public async Task<IActionResult> SyncCognitoUser(
+        CognitoSyncRequestDto request,
+        [FromServices] CognitoTokenValidator validator,
+        [FromServices] IMemoryCache cache,
+        CancellationToken ct)
+    {
+        var info = await validator.ValidateIdTokenAsync(request.IdToken, ct);
+        var profile = await _authService.SyncExternalUserAsync(info, ct);
+        AuthenticationSetup.EvictUserCache(cache, info.Subject);
+        return SuccessResponse(profile, "Đồng bộ tài khoản thành công");
     }
 }

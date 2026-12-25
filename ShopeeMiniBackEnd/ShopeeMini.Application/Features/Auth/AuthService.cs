@@ -51,7 +51,8 @@ public class AuthService : IAuthService
     public async Task<AuthResultDto> LoginAsync(LoginRequestDto request, string? ipAddress, CancellationToken ct = default)
     {
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == request.Email, ct);
-        if (user is null || !_hasher.Verify(request.Password, user.PasswordHash))
+        // User tạo qua Cognito không có PasswordHash nên không đăng nhập được bằng luồng cũ.
+        if (user?.PasswordHash is null || !_hasher.Verify(request.Password, user.PasswordHash))
         {
             throw new UnauthorizedAppException("Email hoặc mật khẩu không đúng.");
         }
@@ -104,6 +105,11 @@ public class AuthService : IAuthService
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct)
             ?? throw new NotFoundException("Người dùng", userId);
 
+        if (user.PasswordHash is null)
+        {
+            throw new BadRequestException("Tài khoản đăng nhập bằng Cognito, vui lòng đổi mật khẩu tại trang hồ sơ.");
+        }
+
         if (!_hasher.Verify(request.CurrentPassword, user.PasswordHash))
         {
             throw new BadRequestException("Mật khẩu hiện tại không đúng.");
@@ -112,6 +118,88 @@ public class AuthService : IAuthService
         user.PasswordHash = _hasher.Hash(request.NewPassword);
         user.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+    }
+
+    public async Task<ExternalUserStatus?> GetExternalUserStatusAsync(string subject, CancellationToken ct = default)
+    {
+        return await _db.Users.AsNoTracking()
+            .Where(u => u.CognitoSub == subject)
+            .Select(u => new ExternalUserStatus(u.Id, u.IsActive))
+            .FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<UserProfileDto> SyncExternalUserAsync(ExternalUserInfo info, CancellationToken ct = default)
+    {
+        try
+        {
+            return await UpsertExternalUserAsync(info, ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Hai request sync cùng lúc (ví dụ mở 2 tab) có thể cùng INSERT và đụng unique index
+            // trên CognitoSub/Email. Request thua chỉ cần đọc lại bản ghi mà request kia đã tạo.
+            _db.ChangeTracker.Clear();
+            return await UpsertExternalUserAsync(info, ct);
+        }
+    }
+
+    private async Task<UserProfileDto> UpsertExternalUserAsync(ExternalUserInfo info, CancellationToken ct)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.CognitoSub == info.Subject, ct);
+
+        if (user is null)
+        {
+            var byEmail = await _db.Users.FirstOrDefaultAsync(u => u.Email == info.Email, ct);
+            if (byEmail is not null)
+            {
+                if (byEmail.CognitoSub is not null)
+                {
+                    throw new ConflictException("Email này đã được liên kết với một tài khoản Cognito khác.");
+                }
+
+                // Chỉ liên kết khi Cognito đã xác minh email, nếu không ai cũng có thể đăng ký
+                // bằng email của người khác để chiếm tài khoản cũ.
+                if (!info.EmailVerified)
+                {
+                    throw new ForbiddenException("Email chưa được xác minh nên chưa thể liên kết với tài khoản cũ.");
+                }
+
+                user = byEmail;
+                user.CognitoSub = info.Subject;
+            }
+        }
+
+        if (user is null)
+        {
+            user = new User
+            {
+                Email = info.Email,
+                CognitoSub = info.Subject,
+                FullName = info.FullName,
+                Phone = info.Phone,
+                Role = info.Role,
+                IsActive = true
+            };
+            _db.Users.Add(user);
+        }
+        else
+        {
+            if (!user.IsActive)
+            {
+                throw new ForbiddenException("Tài khoản đã bị khóa.");
+            }
+
+            // Cognito là nguồn sự thật cho email, họ tên, số điện thoại và vai trò.
+            // Users.Role chỉ là bản sao để tra cứu; phân quyền đọc từ group trong token.
+            user.Email = info.Email;
+            user.FullName = info.FullName;
+            user.Phone = info.Phone;
+            user.Role = info.Role;
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        return new UserProfileDto(user.Id, user.Email, user.FullName, user.Phone, user.Role.ToString(), user.CreatedAt);
     }
 
     private async Task<AuthResultDto> IssueTokensAsync(User user, string? ipAddress, CancellationToken ct, RefreshToken? replacesToken = null)
